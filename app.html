@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="fr" class="h-full bg-neutral-950">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>L'Atelier d'Or — File d'Attente 1-Clic</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        gold: {
+                            50: '#fbf8eb', 100: '#f5edcb', 200: '#ebd996', 300: '#dfbe5c',
+                            400: '#d5a531', 500: '#c59127', 600: '#aa731e', 700: '#86551b',
+                            800: '#6d441c', 900: '#5c391b', 950: '#351e0c',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <style>body { font-family: 'Plus Jakarta Sans', sans-serif; }</style>
+</head>
+<body class="h-full text-neutral-200 antialiased">
+
+    <div id="root" class="h-full"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        // Canal de communication en temps réel entre l'affiche murale et la console du coiffeur
+        const queueChannel = new BroadcastChannel('atelier_or_instant_qms');
+
+        // Composant d'affichage de QR code dynamique
+        const QrContainer = ({ value, size = 150 }) => {
+            const ref = useRef(null);
+            useEffect(() => {
+                if (ref.current) {
+                    ref.current.innerHTML = "";
+                    new QRCode(ref.current, { text: value, width: size, height: size, colorDark: "#000000", colorLight: "#ffffff" });
+                }
+            }, [value, size]);
+            return <div className="p-2 bg-white rounded-xl inline-block" ref={ref}></div>;
+        };
+
+        function App() {
+            const [view, setView] = useState('choice'); // choice, wall_qr, coiffeur
+            const [tickets, setTickets] = useState([]);
+            const [myTicket, setMyTicket] = useState(null);
+            const [cheatAlert, setCheatAlert] = useState(null);
+
+            // Synchronisation en temps réel entre les onglets
+            useEffect(() => {
+                queueChannel.onmessage = (event) => {
+                    if (event.data.type === 'SYNC') {
+                        setTickets(event.data.payload);
+                    } else if (event.data.type === 'TRIGGER_NEW_TICKET') {
+                        // Un client a scanné le QR du mur ! On génère son ticket dans l'ordre
+                        generateAutomaticTicket();
+                    }
+                };
+                queueChannel.postMessage({ type: 'REQUEST_SYNC' });
+            }, [tickets]);
+
+            const broadcastUpdate = (list) => {
+                setTickets(list);
+                queueChannel.postMessage({ type: 'SYNC', payload: list });
+            };
+
+            // Fonction automatique de création de ticket (sans saisie info)
+            const generateAutomaticTicket = () => {
+                const nextNumber = tickets.length + 1;
+                const code = `A-${String(nextNumber).padStart(3, '0')}`;
+                const newTicket = {
+                    id: `t_${Date.now()}_${Math.random()}`,
+                    code: code,
+                    status: 'en_attente',
+                    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                };
+                const updated = [...tickets, newTicket];
+                broadcastUpdate(updated);
+                return newTicket;
+            };
+
+            // Simulation du client qui scanne le QR du mur
+            const handleClientScanWall = () => {
+                const created = generateAutomaticTicket();
+                setMyTicket(created);
+            };
+
+            // Logique anti-triche du coiffeur
+            const nextExpected = useMemo(() => {
+                return tickets.find(t => t.status === 'en_attente') || null;
+            }, [tickets]);
+
+            const handleCoiffeurScanTicket = (scannedTicket) => {
+                if (nextExpected && nextExpected.code !== scannedTicket.code) {
+                    setCheatAlert({ expected: nextExpected, scanned: scannedTicket });
+                } else {
+                    validatePresence(scannedTicket.id);
+                }
+            };
+
+            const validatePresence = (id) => {
+                const updated = tickets.map(t => t.id === id ? { ...t, status: 'au_fauteuil' } : t);
+                broadcastUpdate(updated);
+                setCheatAlert(null);
+            };
+
+            const clearQueue = () => {
+                if(confirm("Réinitialiser la file d'attente ?")) broadcastUpdate([]);
+            };
+
+            return (
+                <div className="min-h-screen bg-neutral-950 flex flex-col items-center justify-center p-4">
+                    
+                    {/* SELECTION DU MODE DE L'ONGLET */}
+                    {view === 'choice' && (
+                        <div className="max-w-md w-full bg-neutral-900 border border-neutral-800 p-8 rounded-3xl text-center space-y-6">
+                            <h1 className="text-xl font-black text-white uppercase tracking-wider">L'Atelier d'Or</h1>
+                            <p className="text-xs text-neutral-400">Pour tester le système, ouvrez ce fichier dans deux onglets différents.</p>
+                            <div className="grid grid-cols-1 gap-3 pt-2">
+                                <button onClick={() => setView('wall_qr')} className="py-4 bg-gold-400 text-neutral-950 font-bold rounded-xl text-sm hover:bg-gold-300 transition">
+                                    🖼️ Mode : Afficher le QR sur le Mur du Salon
+                                </button>
+                                <button onClick={() => setView('coiffeur')} className="py-4 bg-neutral-800 text-white border border-neutral-700 text-sm font-bold rounded-xl hover:bg-neutral-700 transition">
+                                    💈 Mode : Console de Contrôle du Coiffeur
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 🖼️ MODE 1 : LE CODE QR COLLÉ SUR LE MUR + APPERÇU SMARTPHONE CLIENT */}
+                    {view === 'wall_qr' && (
+                        <div className="max-w-4xl w-full grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
+                            
+                            {/* Ce qui est collé sur le mur */}
+                            <div className="bg-white text-neutral-950 p-8 rounded-3xl text-center space-y-6 shadow-2xl border-4 border-gold-400">
+                                <h2 className="text-2xl font-black tracking-tight">BIENVENUE 👋</h2>
+                                <p className="text-sm font-semibold text-neutral-600">Scannez ce code pour prendre votre tour instantanément</p>
+                                
+                                {/* Ce QR code contient un lien fictif. Pour la démo, le bouton dessous simule le scan */}
+                                <QrContainer value="https://latelierdor.sn/inc/queue-auto-generate" size={200} />
+                                
+                                <div className="text-xs font-bold text-neutral-400 uppercase tracking-widest bg-neutral-100 py-2 rounded-xl">
+                                    Sans inscription • Rapide
+                                </div>
+                                
+                                <button onClick={handleClientScanWall} className="w-full py-3 bg-neutral-950 text-white font-bold rounded-xl text-xs uppercase tracking-wider hover:bg-neutral-900 transition">
+                                    [Simuler le scan du client]
+                                </button>
+                            </div>
+
+                            {/* 📱 ÉCRAN DU SMARTPHONE DU CLIENT APRES SCAN */}
+                            <div className="bg-neutral-900 border border-neutral-800 p-6 rounded-3xl space-y-6 min-h-[400px] flex flex-col justify-center">
+                                {myTicket ? (
+                                    <div className="text-center space-y-5 animate-fade-in">
+                                        <div>
+                                            <span className="text-2xs text-gold-400 uppercase font-bold tracking-widest">Votre Ticket Fixe</span>
+                                            <div className="text-5xl font-black text-white mt-1 tracking-tight">{myTicket.code}</div>
+                                            <p className="text-xs text-neutral-500 mt-1">Généré à {myTicket.time}</p>
+                                        </div>
+
+                                        <QrContainer value={`TICKET_ID:${myTicket.code}`} size={140} />
+
+                                        <div className="bg-neutral-950 p-3 rounded-xl border border-neutral-800 text-2xs text-amber-400 font-semibold">
+                                            📸 Prenez une capture d'écran !<br/>Présentez ce QR code au coiffeur à votre tour.
+                                        </div>
+                                        <button onClick={() => setMyTicket(null)} className="text-2xs text-neutral-500 hover:text-white underline">Quitter</button>
+                                    </div>
+                                ) : (
+                                    <div className="text-center text-neutral-500 text-xs px-6 space-y-2">
+                                        <div className="text-2xl">📱</div>
+                                        <p>Une fois que le client scanne le QR code du mur avec son téléphone, son ticket s'affiche instantanément ici.</p>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 💈 MODE 2 : CONSOLE DE CONTRÔLE COIFFEUR */}
+                    {view === 'coiffeur' && (
+                        <div className="max-w-xl w-full bg-neutral-900 border border-neutral-800 p-6 rounded-3xl space-y-6">
+                            <div className="flex justify-between items-center border-b border-neutral-800 pb-4">
+                                <div>
+                                    <h2 className="text-base font-bold text-white">Console de File d'Attente</h2>
+                                    <p className="text-2xs text-neutral-400">Les scans du mur arrivent ici en direct</p>
+                                </div>
+                                <button onClick={clearQueue} className="text-2xs bg-rose-950 text-rose-400 border border-rose-900 px-2 py-1 rounded hover:bg-rose-900 transition">Réinitialiser</button>
+                            </div>
+
+                            <div className="flex justify-between items-center bg-neutral-950 p-4 rounded-xl border border-neutral-800/60 text-xs">
+                                <span className="text-neutral-400 font-medium">Ordre strict attendu :</span>
+                                <span className="font-mono font-black text-gold-400 text-sm bg-gold-400/10 px-2 py-0.5 rounded border border-gold-500/20">
+                                    {nextExpected ? nextExpected.code : 'Aucun client'}
+                                </span>
+                            </div>
+
+                            {tickets.length === 0 ? (
+                                <div className="text-center py-12 text-neutral-500 text-xs">Salon vide. En attente de scans sur le mur...</div>
+                            ) : (
+                                <div className="space-y-2 max-h-[350px] overflow-y-auto pr-1">
+                                    {tickets.map((t) => (
+                                        <div key={t.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-4 bg-neutral-950 ${t.status === 'au_fauteuil' ? 'border-neutral-900 opacity-40' : 'border-neutral-800 hover:border-neutral-700'}`}>
+                                            <div className="flex items-center gap-3">
+                                                <span className="font-mono text-xs font-bold text-white px-2 py-0.5 bg-neutral-900 rounded border border-neutral-800">{t.code}</span>
+                                                <span className="text-2xs text-neutral-400">Arrivé à {t.time}</span>
+                                            </div>
+
+                                            <div>
+                                                {t.status === 'en_attente' ? (
+                                                    <button onClick={() => handleCoiffeurScanTicket(t)} className="px-3 py-1.5 bg-gold-400 hover:bg-gold-300 text-neutral-950 text-2xs font-bold rounded-lg transition flex items-center gap-1">
+                                                        ⚡ Scanner le client
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-2xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded">Validé (Au fauteuil)</span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* --- SÉCURITÉ ANTI-TRICHE (MODAL BLOCKER) --- */}
+                    {cheatAlert && (
+                        <div className="fixed inset-0 z-50 bg-neutral-950/95 flex items-center justify-center p-4 backdrop-blur-md">
+                            <div className="bg-neutral-900 border-2 border-rose-500 rounded-3xl max-w-sm w-full p-6 space-y-5 text-center shadow-2xl">
+                                <div className="text-rose-500 text-3xl font-bold">⚠️ ALERTE ORDRE</div>
+                                <p className="text-xs text-neutral-400">Ce client tente de tricher ou passe avant son tour légitime dans la file.</p>
+
+                                <div className="grid grid-cols-2 gap-3 bg-neutral-950 p-3 rounded-xl text-2xs border border-neutral-800">
+                                    <div className="border-r border-neutral-800 pr-1">
+                                        <span className="text-neutral-500 block uppercase font-bold">Ticket Attendu</span>
+                                        <span className="text-emerald-400 text-base font-mono font-bold block mt-0.5">{cheatAlert.expected?.code}</span>
+                                    </div>
+                                    <div className="pl-1">
+                                        <span className="text-neutral-500 block uppercase font-bold">Ticket Scanné</span>
+                                        <span className="text-rose-400 text-base font-mono font-bold block mt-0.5">{cheatAlert.scanned?.code}</span>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-2 pt-2">
+                                    <button onClick={() => validatePresence(cheatAlert.scanned.id)} className="w-full py-2.5 bg-neutral-800 hover:bg-neutral-700 text-white font-bold rounded-xl text-xs transition">
+                                        Autoriser le forcing manuel
+                                    </button>
+                                    <button onClick={() => setCheatAlert(null)} className="w-full py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs transition">
+                                        Refuser et faire attendre son tour
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                </div>
+            );
+        }
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+</body>
+</html>
